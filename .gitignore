@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Virtual environment
+.venv/
+venv/
+
+# Secrets
+.env
+.env.*
+
+# YOLO generated results
+runs/
+
+# Large input and generated data
+data/input/videos/
+data/crops/
+data/results/
+
+# IDE
+.vscode/
+
+# System
+.DS_Store
+Thumbs.db
+yolo11n.pt
