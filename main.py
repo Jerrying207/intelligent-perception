@@ -13,22 +13,7 @@ def main():
     image_path = "bus.jpg"
 
     # 3. 执行目标检测
-    results = detector.detect(image_path)
-
-    # 4. 输出检测结果
-    for result in results:
-        print("\n检测结果：")
-
-        for box in result.boxes:
-            class_id = int(box.cls[0])
-            confidence = float(box.conf[0])
-            coordinates = box.xyxy[0].tolist()
-
-            class_name = result.names[class_id]
-
-            print(f"类别：{class_name}")
-            print(f"置信度：{confidence:.2f}")
-            print(f"位置：{coordinates}")
+    detector.detect_and_export(image_path)
 
 
 def test_video():
@@ -38,7 +23,7 @@ def test_video():
     )
 
     video_path = "data/input/videos/share_95382b999401540ac014ec0b2a0b0c9b.mp4"
-    detector.detect_video(video_path)
+    detector.detect_video_and_export(video_path)
 
 
 if __name__ == "__main__":
