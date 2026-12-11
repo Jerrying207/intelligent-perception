@@ -66,7 +66,14 @@ class VideoPipelineTest(unittest.TestCase):
                 "model": "deepseek-flash",
                 "choices": [{
                     "index": 0,
-                    "message": {"role": "assistant", "content": "测试响应"},
+                    "message": {"role": "assistant", "content": json.dumps({
+                        "summary": "发现可能遗漏的行人",
+                        "findings": [{
+                            "type": "疑似漏检",
+                            "detection_id": None,
+                            "reason": "画面右侧有人",
+                        }],
+                    }, ensure_ascii=False)},
                     "finish_reason": "stop",
                 }],
             })
@@ -107,6 +114,13 @@ class VideoPipelineTest(unittest.TestCase):
             ["error", "not_selected", "success"],
         )
         self.assertEqual(frames[0]["review"]["http_status"], 503)
+        self.assertEqual(report["task_id"], report_path.parent.name)
+        self.assertTrue(report["manual_review_required"])
+        self.assertEqual(
+            [(alert["type"], alert["evidence_id"], alert["frame_index"]) for alert in report["alerts"]],
+            [("调用失败", "FRAME_000000", 0), ("疑似漏检", "FRAME_000008", 8)],
+        )
+        self.assertEqual(frames[2]["review"]["summary"], "发现可能遗漏的行人")
         self.assertTrue(all((report_path.parent / frame["annotated_path"]).is_file()
                             for frame in frames))
 
@@ -116,6 +130,7 @@ class VideoPipelineTest(unittest.TestCase):
         report = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(report["summary"]["keyframes"], 3)
         self.assertEqual(report["summary"]["review_attempts"], 0)
+        self.assertEqual(report["alerts"], [])
 
     def test_missing_or_corrupt_video_is_rejected_before_model_load(self):
         broken = self.root / "broken.mp4"
