@@ -3,6 +3,8 @@ import json
 import os
 import streamlit as st
 
+from video_dashboard import show_video_tasks
+
 
 st.set_page_config(
     page_title="智能感知系统",
@@ -27,6 +29,14 @@ def show_image(path, caption):
         st.image(path, caption=caption, use_container_width=True)
     else:
         st.warning(f"图片不存在：{path}")
+
+
+report_type = st.sidebar.radio(
+    "报告类型", ["图像证据", "视频任务"], index=0 if os.path.exists(REPORT_PATH) else 1,
+)
+if report_type == "视频任务":
+    show_video_tasks()
+    st.stop()
 
 
 if not os.path.exists(REPORT_PATH):

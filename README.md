@@ -37,3 +37,18 @@ Ubuntu 24.04、Python 3.12。
 python main.py
 
 ```
+
+### 查看视频任务
+
+先用视频脚本生成报告，再打开 Streamlit，在左侧选择「视频任务」。选择任务后可以
+按帧号查看原图、YOLO 检测图和 DeepSeek 复核意见，也可以查看该任务的告警列表。
+
+```bash
+python video_pipeline.py "path/to/video.mp4"
+python -m streamlit run app.py
+```
+
+需要 DeepSeek 复核时，在终端配置 `DEEPSEEK_API_KEY` 后给视频命令加
+`--review-limit 2`。生成的每个任务位于 `data/results/video/` 下的独立目录。
+从其他电脑取得的报告连同 `frames/` 复制到该目录下的一个任务文件夹即可浏览。
+旧报告中的原始复核意见仍可查看，缺少结构化结论的回复会标记为需要人工确认。

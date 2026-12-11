@@ -2,6 +2,7 @@
 
 import argparse
 from collections.abc import Callable
+from datetime import datetime
 import json
 import math
 from pathlib import Path
@@ -10,6 +11,8 @@ from time import perf_counter
 
 import cv2
 from ultralytics import YOLO
+
+from evidence.video_evidence import VIDEO_REPORT_ROOT, attach_video_evidence
 
 
 def analyze_video(
@@ -87,7 +90,7 @@ def analyze_video(
         warnings.append("解码帧数少于容器报告值，请检查视频是否截断或元数据是否准确。")
 
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "source": str(video_path.resolve()),
         "settings": {
             "yolo_model": model_path,
@@ -118,6 +121,11 @@ def analyze_video(
         "warnings": warnings,
         "frames": frames,
     }
+    attach_video_evidence(
+        report,
+        task_id=run_dir.name,
+        created_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+    )
     report_path = run_dir / "video_report.json"
     temp_report = report_path.with_suffix(".tmp")
     temp_report.write_text(
@@ -173,7 +181,12 @@ def review_frame(run_dir, frame, review_image):
         "用中文复核这张原始视频帧。结合 YOLO 的类别、置信度和方框，"
         "指出一致、疑似误检或无法判断的目标，并引用 detection_id。"
         "如有明显未被覆盖的行人或车辆，列出疑似漏检及大致位置。"
-        "保留不确定性并简述画面依据。"
+        "保留不确定性并简述画面依据。只输出 JSON，格式如下："
+        '{"summary":"简短复核意见","findings":[{"type":"疑似误检",'
+        '"detection_id":1,"reason":"画面依据"}]}。'
+        "findings 只记录需要人工检查的问题，type 仅可为疑似误检、疑似漏检、无法判断。"
+        "疑似误检必填检测编号，疑似漏检和整帧无法判断的检测编号填 null。"
+        "如果没有问题，findings 填空数组。"
         f"画面尺寸：{frame['image_width']} × {frame['image_height']}；"
         f"方框坐标为 [x1, y1, x2, y2]，单位是像素。YOLO 结果：{records}"
     )
@@ -195,7 +208,7 @@ def review_frame(run_dir, frame, review_image):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path, help="本地视频文件")
-    parser.add_argument("--output-dir", type=Path, default=Path("data/results/video"))
+    parser.add_argument("--output-dir", type=Path, default=VIDEO_REPORT_ROOT)
     parser.add_argument("--model", default="yolo11n.pt")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--sample-seconds", type=float, default=1.0, help="关键帧间隔（秒）")
@@ -230,6 +243,7 @@ def main():
           f"检测框 {summary['detections']} 个")
     print(f"复核请求 {summary['review_attempts']} 次，成功 {summary['reviews_succeeded']} 次，"
           f"失败 {summary['reviews_failed']} 次")
+    print(f"任务 {report['task_id']}，告警 {report['alert_count']} 条")
     print(f"处理 {timing['processing_seconds']:.3f} 秒，"
           f"YOLO {timing['yolo_total_seconds']:.3f} 秒，"
           f"复核 {timing['review_total_seconds']:.3f} 秒")
