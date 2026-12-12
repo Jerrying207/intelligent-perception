@@ -3,8 +3,10 @@
 import os
 import base64
 import mimetypes
+from dotenv import load_dotenv
 from openai import OpenAI
 
+load_dotenv()
 
 class DeepSeekClient:
     """DeepSeek 多模态模型客户端"""

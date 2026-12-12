@@ -9,12 +9,18 @@ from image_processing.cropper import ImageCropper
 class YOLODetector:
     """YOLO 目标检测器"""
 
-    def __init__(self, model_path="yolo11n.pt", device=0):
+    def __init__(self, model_path="yolo11n.pt", device=0, output_dir=None):
         self.model = YOLO(model_path)
         self.device = device
+        self.output_dir = output_dir
 
         # 初始化目标裁剪器
-        self.cropper = ImageCropper(output_dir="data/crops")
+        if output_dir:
+            crop_dir = os.path.join(output_dir, "crops")
+        else:
+            crop_dir = "data/crops"
+
+        self.cropper = ImageCropper(output_dir=crop_dir)
 
     def detect(self, image_path):
         """执行普通图片检测"""
@@ -63,7 +69,8 @@ class YOLODetector:
         image_name = os.path.basename(image_path)
         image_stem = os.path.splitext(image_name)[0]
 
-        result_dir = "data/results"
+        # 2. 创建结果目录
+        result_dir = self.output_dir or "data/results"
         os.makedirs(result_dir, exist_ok=True)
 
         image = results[0].orig_img
@@ -71,7 +78,7 @@ class YOLODetector:
 
         detections = []
 
-        # 2. 遍历检测到的目标
+        # 3. 遍历检测到的目标
         for index, box in enumerate(results[0].boxes):
 
             class_id = int(box.cls[0].item())
@@ -79,7 +86,7 @@ class YOLODetector:
             coordinates = box.xyxy[0].tolist()
             class_name = results[0].names[class_id]
 
-            # 3. 裁剪目标
+            # 4. 裁剪目标
             crop_name = f"{image_stem}_obj_{index}.jpg"
 
             crop_path = self.cropper.crop_and_save(
@@ -88,7 +95,7 @@ class YOLODetector:
                 filename=crop_name
             )
 
-            # 4. 保存目标信息
+            # 5. 保存目标信息
             detection = {
                 "class_id": class_id,
                 "class_name": class_name,
@@ -99,7 +106,7 @@ class YOLODetector:
 
             detections.append(detection)
 
-        # 5. 整理图片检测结果
+        # 6. 整理图片检测结果
         image_data = {
             "source": image_path,
             "image_width": width,
@@ -108,7 +115,7 @@ class YOLODetector:
             "detections": detections
         }
 
-        # 6. 保存 JSON
+        # 7. 保存 JSON
         json_path = os.path.join(
             result_dir,
             f"{image_stem}_detections.json"
@@ -134,7 +141,7 @@ class YOLODetector:
         """
 
         # 1. 创建结果目录
-        result_dir = "data/results"
+        result_dir = self.output_dir or "data/results"
         os.makedirs(result_dir, exist_ok=True)
 
         video_name = os.path.basename(video_path)

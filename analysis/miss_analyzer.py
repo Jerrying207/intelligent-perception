@@ -6,7 +6,11 @@ from collections import Counter
 from vlm.deepseek_client import deepseek_vlm_infer
 
 
-def analyze_possible_misses(json_path):
+def analyze_possible_misses(
+    json_path,
+    output_dir="data/results",
+    output_filename="miss_analysis.json"
+):
     """结合原始图片和 YOLO 检测记录，分析疑似漏检目标"""
 
     if not os.path.exists(json_path):
@@ -80,12 +84,11 @@ YOLO 检测记录：
         "vlm_analysis": response
     }
 
-    output_dir = "data/results"
     os.makedirs(output_dir, exist_ok=True)
 
     output_path = os.path.join(
         output_dir,
-        "bus_miss_analysis.json"
+        output_filename
     )
 
     with open(output_path, "w", encoding="utf-8") as file:

@@ -15,7 +15,8 @@ class EvidenceManager:
         self,
         yolo_json,
         review_json,
-        miss_json
+        miss_json,
+        output_filename="evidence_report.json"
     ):
         """整合 YOLO、VLM 复核和疑似漏检结果"""
 
@@ -106,7 +107,7 @@ class EvidenceManager:
 
         output_path = os.path.join(
             self.output_dir,
-            "bus_evidence_report.json"
+            output_filename
         )
 
         with open(output_path, "w", encoding="utf-8") as file:

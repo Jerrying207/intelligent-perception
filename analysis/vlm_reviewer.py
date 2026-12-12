@@ -8,8 +8,8 @@ from vlm.deepseek_client import deepseek_vlm_infer
 class VLMReviewer:
     """使用 DeepSeek 多模态模型复核 YOLO 检测结果"""
 
-    def __init__(self):
-        self.output_dir = "data/results"
+    def __init__(self, output_dir="data/results"):
+        self.output_dir = output_dir
         os.makedirs(self.output_dir, exist_ok=True)
 
     def build_prompt(self, detection):
@@ -70,7 +70,7 @@ YOLO 模型给出的置信度是：{confidence:.4f}
             "vlm_review": response
         }
 
-    def review_json(self, json_path):
+    def review_json(self, json_path, output_filename="vlm_review.json"):
         """读取 YOLO JSON，并逐个复核检测目标"""
 
         if not os.path.exists(json_path):
@@ -127,7 +127,7 @@ YOLO 模型给出的置信度是：{confidence:.4f}
 
         output_path = os.path.join(
             self.output_dir,
-            "bus_vlm_review.json"
+            output_filename
         )
 
         with open(output_path, "w", encoding="utf-8") as file:
