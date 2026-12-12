@@ -406,8 +406,8 @@ def video_detection_page():
 
                     client = DeepSeekClient()
                     client.client = client.client.with_options(
-                        timeout=45.0,
-                        max_retries=0
+                        timeout=120.0,
+                        max_retries=1
                     )
                     reviewer = client.review_image
 

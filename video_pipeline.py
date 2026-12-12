@@ -222,7 +222,7 @@ def main():
 
             client = DeepSeekClient()
             # 复核上限按 HTTP 调用计，避免 SDK 自动重试超出预算。
-            client.client = client.client.with_options(timeout=45.0, max_retries=0)
+            client.client = client.client.with_options(timeout=120.0, max_retries=1)
             reviewer = client.review_image
         report_path = analyze_video(
             args.video,
