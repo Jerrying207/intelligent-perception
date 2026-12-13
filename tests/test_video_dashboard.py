@@ -55,7 +55,9 @@ class VideoDashboardTest(unittest.TestCase):
         )
         app = AppTest.from_file(str(PROJECT / "app.py")).run()
         self.assertFalse(app.exception)
-        self.assertEqual(app.sidebar.radio[0].value, "视频任务")
+        self.assertEqual(app.sidebar.radio[0].value, "图像检测")
+        app.sidebar.radio[0].set_value("视频任务记录").run()
+        self.assertFalse(app.exception)
         self.assertIn("未发现疑似漏检。", [line.value for line in app.text])
         alert = load_video_report(old)["alerts"][0]
         self.assertEqual(alert["type"], "复核需人工确认")
@@ -82,9 +84,9 @@ class VideoDashboardTest(unittest.TestCase):
 
         app = AppTest.from_file(str(PROJECT / "app.py")).run()
         self.assertFalse(app.exception)
-        self.assertEqual(app.sidebar.radio[0].value, "图像证据")
+        self.assertEqual(app.sidebar.radio[0].value, "图像检测")
         self.assertEqual(app.metric[0].value, "3")
-        app.sidebar.radio[0].set_value("视频任务").run()
+        app.sidebar.radio[0].set_value("视频任务记录").run()
         self.assertFalse(app.exception)
         self.assertTrue(any("原始关键帧缺失" in warning.value for warning in app.warning))
         video_report.write_text("{", encoding="utf-8")

@@ -1,4 +1,5 @@
-"""Sample a video, detect objects, and review a bounded number of frames."""
+
+"""Sample a video, detect objects, and review frames with full-scene and object images."""
 
 import argparse
 from collections.abc import Callable
@@ -23,7 +24,7 @@ def analyze_video(
     device: str = "cpu",
     sample_seconds: float = 1.0,
     review_limit: int = 0,
-    review_image: Callable[[Path, str], str] | None = None,
+    review_image: Callable[[Path | list[Path], str], str] | None = None,
 ) -> Path:
     if not math.isfinite(sample_seconds) or sample_seconds <= 0:
         raise ValueError("抽帧间隔必须是有限的正数。")
@@ -54,6 +55,7 @@ def analyze_video(
         output_dir.mkdir(parents=True, exist_ok=True)
         run_dir = Path(mkdtemp(prefix=f"{video_path.stem}_", dir=output_dir))
         (run_dir / "frames").mkdir()
+        (run_dir / "crops").mkdir()
 
         frames = []
         decoded_frames = 0
@@ -79,7 +81,10 @@ def analyze_video(
             frame["review"] = review_frame(run_dir, frame, review_image)
 
     processing_seconds = perf_counter() - start
-    reviews = [frame["review"] for frame in frames if frame["review"]["status"] != "not_selected"]
+    reviews = [
+        frame["review"] for frame in frames
+        if frame["review"]["status"] != "not_selected"
+    ]
     expected_frames = (
         int(reported_frame_count)
         if math.isfinite(reported_frame_count) and reported_frame_count > 0
@@ -140,26 +145,56 @@ def detect_frame(model, device, run_dir, image, frame_index, timestamp):
     start = perf_counter()
     result = model.predict(source=image, device=device, save=False, verbose=False)[0]
     yolo_seconds = perf_counter() - start
+
+    height, width = image.shape[:2]
     detections = []
+
     for number, box in enumerate(result.boxes, start=1):
         class_id = int(box.cls.item())
-        detections.append({
+        x1, y1, x2, y2 = box.xyxy[0].tolist()
+
+        detection = {
             "detection_id": number,
             "class_id": class_id,
             "class_name": result.names[class_id],
             "confidence": round(box.conf.item(), 6),
-            "bbox": [round(value, 2) for value in box.xyxy[0].tolist()],
-        })
+            "bbox": [round(value, 2) for value in [x1, y1, x2, y2]],
+        }
+
+        # 在目标框周围保留约 15% 的边缘，提供局部环境信息。
+        box_width = x2 - x1
+        box_height = y2 - y1
+        pad_x = box_width * 0.15
+        pad_y = box_height * 0.15
+
+        crop_x1 = max(0, int(math.floor(x1 - pad_x)))
+        crop_y1 = max(0, int(math.floor(y1 - pad_y)))
+        crop_x2 = min(width, int(math.ceil(x2 + pad_x)))
+        crop_y2 = min(height, int(math.ceil(y2 + pad_y)))
+
+        if crop_x2 > crop_x1 and crop_y2 > crop_y1:
+            crop = image[crop_y1:crop_y2, crop_x1:crop_x2]
+            crop_path = (
+                f"crops/frame_{frame_index:06d}_det_{number:03d}.jpg"
+            )
+            if not cv2.imwrite(str(run_dir / crop_path), crop):
+                raise OSError(f"目标裁剪图保存失败：{run_dir / crop_path}")
+            detection["crop_path"] = crop_path
+
+        detections.append(detection)
+
     image_path = f"frames/frame_{frame_index:06d}.jpg"
     annotated_path = f"frames/frame_{frame_index:06d}_yolo.jpg"
+
     for path, pixels in [(image_path, image), (annotated_path, result.plot())]:
         if not cv2.imwrite(str(run_dir / path), pixels):
             raise OSError(f"关键帧保存失败：{run_dir / path}")
+
     return {
         "frame_index": frame_index,
         "timestamp_seconds": round(timestamp, 6),
-        "image_width": image.shape[1],
-        "image_height": image.shape[0],
+        "image_width": width,
+        "image_height": height,
         "image_path": image_path,
         "annotated_path": annotated_path,
         "detections": detections,
@@ -177,10 +212,32 @@ def review_positions(frame_count, review_limit):
 
 def review_frame(run_dir, frame, review_image):
     records = json.dumps(frame["detections"], ensure_ascii=False, separators=(",", ":"))
+
+    image_paths = [run_dir / frame["image_path"]]
+    crop_descriptions = []
+
+    for detection in frame["detections"]:
+        crop_path = detection.get("crop_path")
+        if crop_path:
+            image_paths.append(run_dir / crop_path)
+            crop_descriptions.append(
+                f"下一张局部图对应 detection_id={detection['detection_id']}，"
+                f"类别={detection['class_name']}。"
+            )
+
+    crop_info = " ".join(crop_descriptions) if crop_descriptions else "本帧没有有效目标裁剪图。"
+
     prompt = (
-        "用中文复核这张原始视频帧。结合 YOLO 的类别、置信度和方框，"
-        "指出一致、疑似误检或无法判断的目标，并引用 detection_id。"
-        "如有明显未被覆盖的行人或车辆，列出疑似漏检及大致位置。"
+        "你正在辅助分析无人化搜救场景的视频画面。"
+        "第一张图片是完整原始视频帧，用于理解整体环境、地形和目标之间的关系；"
+        "后续图片是带有少量边缘上下文的目标局部裁剪图，顺序与下方说明一致。"
+        "请结合完整场景和局部细节，不要只根据局部图孤立判断。"
+        "分析 YOLO 检测目标是否与原始画面一致，指出疑似误检或无法判断的目标，"
+        "并引用 detection_id。"
+        "同时观察完整画面中是否存在明显未被 YOLO 覆盖的人员或车辆，"
+        "如有则列出疑似漏检及其在画面中的大致位置。"
+        "可以描述可见的环境线索，但不要仅凭单张图片推断人员身份、伤情或真实危险程度。"
+        "证据不足时明确说明无法判断，不要猜测。"
         "保留不确定性并简述画面依据。只输出 JSON，格式如下："
         '{"summary":"简短复核意见","findings":[{"type":"疑似误检",'
         '"detection_id":1,"reason":"画面依据"}]}。'
@@ -188,11 +245,13 @@ def review_frame(run_dir, frame, review_image):
         "疑似误检必填检测编号，疑似漏检和整帧无法判断的检测编号填 null。"
         "如果没有问题，findings 填空数组。"
         f"画面尺寸：{frame['image_width']} × {frame['image_height']}；"
-        f"方框坐标为 [x1, y1, x2, y2]，单位是像素。YOLO 结果：{records}"
+        f"方框坐标为 [x1, y1, x2, y2]，单位是像素。"
+        f"YOLO 结果：{records}。局部图顺序说明：{crop_info}"
     )
+
     start = perf_counter()
     try:
-        response = review_image(run_dir / frame["image_path"], prompt)
+        response = review_image(image_paths, prompt)
         if not isinstance(response, str) or not response.strip():
             raise ValueError("复核接口返回空内容")
         review = {"status": "success", "response": response}
@@ -201,6 +260,7 @@ def review_frame(run_dir, frame, review_image):
         status_code = getattr(error, "status_code", None)
         if status_code is not None:
             review["http_status"] = status_code
+
     review["seconds"] = perf_counter() - start
     return review
 
@@ -224,6 +284,7 @@ def main():
             # 复核上限按 HTTP 调用计，避免 SDK 自动重试超出预算。
             client.client = client.client.with_options(timeout=120.0, max_retries=1)
             reviewer = client.review_image
+
         report_path = analyze_video(
             args.video,
             args.output_dir,
@@ -239,14 +300,20 @@ def main():
     report = json.loads(report_path.read_text(encoding="utf-8"))
     summary = report["summary"]
     timing = report["timing"]
-    print(f"读取 {report['video']['decoded_frames']} 帧，抽取 {summary['keyframes']} 帧，"
-          f"检测框 {summary['detections']} 个")
-    print(f"复核请求 {summary['review_attempts']} 次，成功 {summary['reviews_succeeded']} 次，"
-          f"失败 {summary['reviews_failed']} 次")
+    print(
+        f"读取 {report['video']['decoded_frames']} 帧，抽取 {summary['keyframes']} 帧，"
+        f"检测框 {summary['detections']} 个"
+    )
+    print(
+        f"复核请求 {summary['review_attempts']} 次，成功 {summary['reviews_succeeded']} 次，"
+        f"失败 {summary['reviews_failed']} 次"
+    )
     print(f"任务 {report['task_id']}，告警 {report['alert_count']} 条")
-    print(f"处理 {timing['processing_seconds']:.3f} 秒，"
-          f"YOLO {timing['yolo_total_seconds']:.3f} 秒，"
-          f"复核 {timing['review_total_seconds']:.3f} 秒")
+    print(
+        f"处理 {timing['processing_seconds']:.3f} 秒，"
+        f"YOLO {timing['yolo_total_seconds']:.3f} 秒，"
+        f"复核 {timing['review_total_seconds']:.3f} 秒"
+    )
     print(f"报告：{report_path}")
 
 

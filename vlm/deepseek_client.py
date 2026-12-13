@@ -1,5 +1,4 @@
 
-
 import os
 import base64
 import mimetypes
@@ -7,6 +6,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 load_dotenv()
+
 
 class DeepSeekClient:
     """DeepSeek 多模态模型客户端"""
@@ -26,45 +26,61 @@ class DeepSeekClient:
 
     def review_image(self, image_path, prompt):
         """
-        发送本地图片和文字提示词给 DeepSeek，
-        返回模型的文字回答。
+        支持单张或多张图片传入 DeepSeek。
+
+        image_path:
+            单张图片路径，或多张图片路径组成的列表。
+
+        prompt:
+            图片分析提示词。
         """
 
-        if not os.path.isfile(image_path):
-            raise FileNotFoundError(f"图片不存在：{image_path}")
+        if isinstance(image_path, (str, os.PathLike)):
+            image_paths = [image_path]
+        else:
+            image_paths = list(image_path)
 
-        # 根据图片扩展名识别图片格式
-        mime_type, _ = mimetypes.guess_type(image_path)
+        if not image_paths:
+            raise ValueError("至少需要传入一张图片")
 
-        if not mime_type or not mime_type.startswith("image/"):
-            mime_type = "image/jpeg"
+        content = [
+            {
+                "type": "text",
+                "text": prompt
+            }
+        ]
 
-        # 读取图片并转换为 Base64
-        with open(image_path, "rb") as f:
-            image_data = base64.b64encode(
-                f.read()
-            ).decode("utf-8")
+        for path in image_paths:
+            path = os.fspath(path)
 
-        image_url = f"data:{mime_type};base64,{image_data}"
+            if not os.path.isfile(path):
+                raise FileNotFoundError(f"图片不存在：{path}")
 
-        # 调用 DeepSeek 多模态模型
+            mime_type, _ = mimetypes.guess_type(path)
+
+            if not mime_type or not mime_type.startswith("image/"):
+                mime_type = "image/jpeg"
+
+            with open(path, "rb") as f:
+                image_data = base64.b64encode(
+                    f.read()
+                ).decode("utf-8")
+
+            image_url = f"data:{mime_type};base64,{image_data}"
+
+            content.append({
+                "type": "image_url",
+                "image_url": {
+                    "url": image_url
+                }
+            })
+
         response = self.client.chat.completions.create(
             model=self.model,
             messages=[
                 {
                     "role": "user",
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": prompt
-                        },
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": image_url
-                            }
-                        }
-                    ]
+                    "content": content
                 }
             ]
         )
@@ -76,11 +92,11 @@ class DeepSeekClient:
 _default_client = None
 
 
-def deepseek_vlm_infer(image_path: str, prompt: str) -> str:
+def deepseek_vlm_infer(image_path, prompt: str) -> str:
     """
     简单调用接口。
 
-    image_path: 本地图片路径
+    image_path: 单张图片路径或多张图片路径列表
     prompt: 图片分析提示词
     return: DeepSeek 返回的文字
     """
