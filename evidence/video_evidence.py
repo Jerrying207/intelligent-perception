@@ -14,6 +14,9 @@ def attach_video_evidence(report, *, task_id, created_at):
     alerts = []
     for frame in report["frames"]:
         frame["evidence_id"] = f"FRAME_{frame['frame_index']:06d}"
+        detection_tracks = {
+            item["detection_id"]: item.get("track_id") for item in frame.get("detections", [])
+        }
         for finding in frame_findings(frame):
             alerts.append({
                 "alert_id": f"ALERT_{len(alerts) + 1:04d}",
@@ -21,6 +24,7 @@ def attach_video_evidence(report, *, task_id, created_at):
                 "evidence_id": frame["evidence_id"],
                 "frame_index": frame["frame_index"],
                 "timestamp_seconds": frame["timestamp_seconds"],
+                "track_id": detection_tracks.get(finding.get("detection_id")),
                 **finding,
             })
     report.update(
@@ -45,6 +49,7 @@ def frame_findings(frame):
 
     known_ids = {item["detection_id"] for item in frame.get("detections", [])}
     parsed = parse_review(review.get("response", ""), known_ids)
+    review["structured_valid"] = parsed is not None
     if parsed is None:
         return [{
             "type": "复核需人工确认",

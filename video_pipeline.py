@@ -13,6 +13,7 @@ from time import perf_counter
 import cv2
 from ultralytics import YOLO
 
+from detection.video_tracker import SampledFrameTracker
 from evidence.video_evidence import VIDEO_REPORT_ROOT, attach_video_evidence
 
 
@@ -24,12 +25,15 @@ def analyze_video(
     device: str = "cpu",
     sample_seconds: float = 1.0,
     review_limit: int = 0,
+    review_crop_limit: int = 6,
     review_image: Callable[[Path | list[Path], str], str] | None = None,
 ) -> Path:
     if not math.isfinite(sample_seconds) or sample_seconds <= 0:
         raise ValueError("抽帧间隔必须是有限的正数。")
     if review_limit < 0 or (review_limit > 0 and review_image is None):
         raise ValueError("复核数量必须非负，启用复核时必须配置图像复核接口。")
+    if type(review_crop_limit) is not int or not 0 <= review_crop_limit <= 10:
+        raise ValueError("每帧复核裁剪图数量必须在 0 到 10 之间。")
     if not video_path.is_file():
         raise FileNotFoundError(f"视频文件不存在：{video_path}")
 
@@ -58,6 +62,7 @@ def analyze_video(
         (run_dir / "crops").mkdir()
 
         frames = []
+        tracker = SampledFrameTracker()
         decoded_frames = 0
         while ok:
             if decoded_frames % stride == 0:
@@ -67,9 +72,11 @@ def analyze_video(
                 if frames and timestamp <= frames[-1]["timestamp_seconds"]:
                     previous_timestamp = frames[-1]["timestamp_seconds"]
                     timestamp = max(decoded_frames / fps, previous_timestamp + stride / fps)
-                frames.append(detect_frame(
+                frame = detect_frame(
                     model, device, run_dir, image, decoded_frames, timestamp
-                ))
+                )
+                tracker.update(frame)
+                frames.append(frame)
             decoded_frames += 1
             ok, image = capture.read()
     finally:
@@ -78,7 +85,7 @@ def analyze_video(
     if review_image is not None:
         for position in review_positions(len(frames), review_limit):
             frame = frames[position]
-            frame["review"] = review_frame(run_dir, frame, review_image)
+            frame["review"] = review_frame(run_dir, frame, review_image, review_crop_limit)
 
     processing_seconds = perf_counter() - start
     reviews = [
@@ -95,7 +102,7 @@ def analyze_video(
         warnings.append("解码帧数少于容器报告值，请检查视频是否截断或元数据是否准确。")
 
     report = {
-        "schema_version": 2,
+        "schema_version": 3,
         "source": str(video_path.resolve()),
         "settings": {
             "yolo_model": model_path,
@@ -103,6 +110,9 @@ def analyze_video(
             "requested_sample_seconds": sample_seconds,
             "sample_stride_frames": stride,
             "review_limit": review_limit,
+            "review_crop_limit": review_crop_limit,
+            "tracking": "sampled_class_motion_hungarian",
+            "tracking_max_missed": tracker.max_missed,
         },
         "video": {
             "fps": fps,
@@ -115,6 +125,9 @@ def analyze_video(
             "review_attempts": len(reviews),
             "reviews_succeeded": sum(review["status"] == "success" for review in reviews),
             "reviews_failed": sum(review["status"] == "error" for review in reviews),
+            "review_images": sum(len(review["inputs"]["images"]) for review in reviews),
+            "tracks": len(tracker.tracks),
+            "multi_frame_tracks": sum(len(track["observations"]) > 1 for track in tracker.tracks),
         },
         "timing": {
             "model_load_seconds": model_load_seconds,
@@ -125,6 +138,7 @@ def analyze_video(
         },
         "warnings": warnings,
         "frames": frames,
+        "tracks": tracker.tracks,
     }
     attach_video_evidence(
         report,
@@ -210,27 +224,37 @@ def review_positions(frame_count, review_limit):
     return [round(index * (frame_count - 1) / (count - 1)) for index in range(count)]
 
 
-def review_frame(run_dir, frame, review_image):
+def review_frame(run_dir, frame, review_image, crop_limit=6):
     records = json.dumps(frame["detections"], ensure_ascii=False, separators=(",", ":"))
 
+    inputs = [{"image_index": 1, "kind": "frame", "path": frame["image_path"]}]
     image_paths = [run_dir / frame["image_path"]]
     crop_descriptions = []
 
-    for detection in frame["detections"]:
-        crop_path = detection.get("crop_path")
-        if crop_path:
-            image_paths.append(run_dir / crop_path)
-            crop_descriptions.append(
-                f"下一张局部图对应 detection_id={detection['detection_id']}，"
-                f"类别={detection['class_name']}。"
-            )
+    crop_candidates = sorted(
+        (detection for detection in frame["detections"]
+         if detection.get("crop_path") and (run_dir / detection["crop_path"]).is_file()),
+        key=lambda detection: (detection["confidence"], detection["detection_id"]),
+    )
+    for detection in crop_candidates[:crop_limit]:
+        crop_path = detection["crop_path"]
+        image_paths.append(run_dir / crop_path)
+        inputs.append({
+            "image_index": len(image_paths), "kind": "crop", "path": crop_path,
+            "detection_id": detection["detection_id"], "track_id": detection.get("track_id"),
+        })
+        crop_descriptions.append(
+            f"第{len(image_paths)}张图对应 detection_id={detection['detection_id']}，"
+            f"类别={detection['class_name']}。"
+        )
 
-    crop_info = " ".join(crop_descriptions) if crop_descriptions else "本帧没有有效目标裁剪图。"
+    crop_info = " ".join(crop_descriptions) if crop_descriptions else "本次请求仅包含完整原始帧。"
 
     prompt = (
         "你正在辅助分析无人化搜救场景的视频画面。"
         "第一张图片是完整原始视频帧，用于理解整体环境、地形和目标之间的关系；"
         "后续图片是带有少量边缘上下文的目标局部裁剪图，顺序与下方说明一致。"
+        "仅说明中列出的目标附有局部图，其他目标只根据完整原图和检测信息判断。"
         "请结合完整场景和局部细节，不要只根据局部图孤立判断。"
         "分析 YOLO 检测目标是否与原始画面一致，指出疑似误检或无法判断的目标，"
         "并引用 detection_id。"
@@ -262,6 +286,11 @@ def review_frame(run_dir, frame, review_image):
             review["http_status"] = status_code
 
     review["seconds"] = perf_counter() - start
+    review["inputs"] = {
+        "mode": "joint" if crop_descriptions else "frame_only",
+        "images": inputs,
+        "omitted_crops": len(crop_candidates) - len(crop_descriptions),
+    }
     return review
 
 
@@ -273,6 +302,8 @@ def main():
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--sample-seconds", type=float, default=1.0, help="关键帧间隔（秒）")
     parser.add_argument("--review-limit", type=int, default=0, help="最多复核帧数，0 表示只检测")
+    parser.add_argument("--review-crop-limit", type=int, choices=range(11), default=6,
+                        help="每帧附带的目标裁剪图上限，0 表示原图与检测信息")
     args = parser.parse_args()
 
     reviewer = None
@@ -281,7 +312,7 @@ def main():
             from vlm.deepseek_client import DeepSeekClient
 
             client = DeepSeekClient()
-            # 复核上限按 HTTP 调用计，避免 SDK 自动重试超出预算。
+            # 复核上限按关键帧数计，每次请求最多额外重试一次。
             client.client = client.client.with_options(timeout=120.0, max_retries=1)
             reviewer = client.review_image
 
@@ -292,6 +323,7 @@ def main():
             device=args.device,
             sample_seconds=args.sample_seconds,
             review_limit=args.review_limit,
+            review_crop_limit=args.review_crop_limit,
             review_image=reviewer,
         )
     except (OSError, ValueError, RuntimeError) as error:
