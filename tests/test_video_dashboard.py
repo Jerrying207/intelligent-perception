@@ -9,6 +9,7 @@ import unittest
 from streamlit.testing.v1 import AppTest
 
 from evidence.video_evidence import attach_video_evidence, load_video_report, resolve_video_image
+from detection.video_tracker import SampledFrameTracker
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -93,6 +94,36 @@ class VideoDashboardTest(unittest.TestCase):
         app.run()
         self.assertFalse(app.exception)
         self.assertIn("无法读取该视频报告", app.error[0].value)
+
+    def test_track_evidence_links_detections_and_alerts(self):
+        path = save_report(
+            self.video_root / "tracked",
+            review={"status":"success", "response":
+                    '{"summary":"需核对","findings":[{"type":"疑似误检","detection_id":1,"reason":"样例"}]}'},
+            modern=False,
+        )
+        report = json.loads(path.read_text())
+        tracker = SampledFrameTracker()
+        for index, frame in enumerate(report["frames"]):
+            frame["detections"] = [{
+                "detection_id": 1, "class_id": 0, "class_name": "person",
+                "bbox": [10 + index, 10, 40 + index, 40], "confidence": 0.8,
+                "crop_path": "frame.jpg",
+            }]
+            tracker.update(frame)
+        report["tracks"] = tracker.tracks
+        report["summary"]["multi_frame_tracks"] = 1
+        attach_video_evidence(report, task_id="tracked", created_at=datetime.now().isoformat())
+        self.assertEqual(report["alerts"][0]["track_id"], 1)
+        path.write_text(json.dumps(report), encoding="utf-8")
+        app = AppTest.from_file(str(PROJECT / "app.py")).run()
+        app.sidebar.radio[0].set_value("视频任务记录").run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.metric[4].value, "1")
+        app.selectbox(key="video_track_frame_tracked_1").select(0).run()
+        self.assertFalse(app.exception)
+        self.assertIn("需核对", [item.value for item in app.text])
+        self.assertTrue(any("该轨迹的目标级告警" == item.value for item in app.subheader))
 
 
 if __name__ == "__main__":

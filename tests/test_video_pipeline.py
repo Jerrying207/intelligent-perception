@@ -11,7 +11,7 @@ import httpx
 import numpy as np
 from openai import OpenAI
 
-from video_pipeline import analyze_video, review_positions
+from video_pipeline import analyze_video, review_frame, review_positions
 from vlm.deepseek_client import DeepSeekClient
 
 
@@ -131,6 +131,37 @@ class VideoPipelineTest(unittest.TestCase):
         self.assertEqual(report["summary"]["keyframes"], 3)
         self.assertEqual(report["summary"]["review_attempts"], 0)
         self.assertEqual(report["alerts"], [])
+        self.assertEqual(report["tracks"], [])
+        self.assertEqual(report["summary"]["review_images"], 0)
+
+    def test_joint_input_orders_uncertain_crops_and_supports_baseline(self):
+        files = ["frame.jpg", "crop1.jpg", "crop2.jpg", "crop3.jpg"]
+        for name in files:
+            (self.root / name).write_bytes(name.encode())
+        frame = {
+            "image_path": files[0], "image_width": 64, "image_height": 48,
+            "detections": [
+                {"detection_id": index, "track_id": index + 10, "class_name": "person",
+                 "confidence": confidence, "crop_path": files[index]}
+                for index, confidence in enumerate([0.8, 0.4, 0.6], 1)
+            ],
+        }
+        requests = []
+
+        def reviewer(images, prompt):
+            requests.append(([path.name for path in images], prompt))
+            return '{"summary":"样例","findings":[]}'
+
+        joint = review_frame(self.root, frame, reviewer, crop_limit=2)
+        baseline = review_frame(self.root, frame, reviewer, crop_limit=0)
+        self.assertEqual(requests[0][0], ["frame.jpg", "crop2.jpg", "crop3.jpg"])
+        self.assertIn("第2张图对应 detection_id=2", requests[0][1])
+        self.assertIn('"detection_id":1', requests[0][1])
+        self.assertEqual([i.get("detection_id") for i in joint["inputs"]["images"]], [None, 2, 3])
+        self.assertEqual(joint["inputs"]["omitted_crops"], 1)
+        self.assertEqual(baseline["inputs"]["mode"], "frame_only")
+        self.assertEqual(requests[1][0], ["frame.jpg"])
+        self.assertIn("YOLO 结果", requests[1][1])
 
     def test_missing_or_corrupt_video_is_rejected_before_model_load(self):
         broken = self.root / "broken.mp4"

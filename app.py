@@ -367,6 +367,11 @@ def video_detection_page():
         value=0,
         help="设置为 0 表示只运行 YOLO 检测，不调用 VLM。"
     )
+    review_crop_limit = st.number_input(
+        "每帧复核附带的目标裁剪图上限",
+        min_value=0, max_value=10, value=6, step=1,
+        help="0 为原图与检测信息；其他数值优先附带低置信度目标的裁剪图。",
+    )
 
     device_choice = st.selectbox(
         "视频检测设备",
@@ -421,6 +426,7 @@ def video_detection_page():
                         device=device,
                         sample_seconds=sample_seconds,
                         review_limit=review_limit,
+                        review_crop_limit=review_crop_limit,
                         review_image=reviewer
                     )
 
